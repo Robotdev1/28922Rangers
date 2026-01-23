@@ -6,38 +6,39 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 
 @TeleOp(name = "RangersOfficialTeleop", group = "TeleOp")
 public class RangersOfficialTeleop extends LinearOpMode {
 
     private DcMotor frontRight, frontLeft, backRight, backLeft;
-
-    private DcMotorEx flywheel;
+    private DcMotorEx flywheelLeftMotor, flywheelRightMotor;
     private DcMotor intake;
+    private DcMotorEx transfer;
     private Servo stopper;
 
     private static final double STOPPER_CLOSED = 0.25;
-    private static final double STOPPER_OPEN   = 0.65;
+    private static final double STOPPER_OPEN = 0.65;
 
-    // Shooter tuning
     private static final double TARGET_RPM = 3000;
     private static final int TICKS_PER_REV = 28;
 
-    //kF = increase till its close to target RPM
-    //kP = increase till RPM motor stabilizes quicker
-    //kD = small values only, does not make it overshoot
-    //kI = 0
-    private static final double kP = 0;
-    private static final double kI = 0;
+    //kF	Feedforward – main power to reach RPM
+    //kP	Corrects steady-state error
+    //kI	Fixes long-term drift (usually not needed)
+    //kD	Dampens oscillation
+
+    private static final double kP = 0.01;
+    private static final double kI = 0.00001;
     private static final double kD = 0;
-    private static final double kF = 0;
+    private static final double kF = 11.5;
 
     private static final double FEED_TIME = 0.25;
     private static final double RESET_TIME = 0.2;
 
-    private enum ShooterState {
+    public enum ShooterState {
         IDLE,
-        SPINUP,
+        SPIN_UP,
         FEED,
         RESET
     }
@@ -54,43 +55,44 @@ public class RangersOfficialTeleop extends LinearOpMode {
         backRight  = hardwareMap.get(DcMotor.class, "backRight");
         backLeft   = hardwareMap.get(DcMotor.class, "backLeft");
 
-        flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
+        flywheelLeftMotor  = hardwareMap.get(DcMotorEx.class, "flywheelLeftMotor");
+        flywheelRightMotor = hardwareMap.get(DcMotorEx.class, "flywheelRightMotor");
         intake   = hardwareMap.get(DcMotor.class, "intake");
+        transfer = hardwareMap.get(DcMotorEx.class, "transfer");
         stopper  = hardwareMap.get(Servo.class, "stopper");
 
         frontLeft.setDirection(DcMotor.Direction.REVERSE);
         backLeft.setDirection(DcMotor.Direction.REVERSE);
 
-        frontRight.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        frontLeft.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        backRight.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        backLeft.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        flywheelLeftMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        flywheelRightMotor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        flywheelLeftMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        flywheelRightMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
 
-        flywheel.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-
-        flywheel.setVelocityPIDFCoefficients(kP, kI, kD, kF);
+        flywheelLeftMotor.setVelocityPIDFCoefficients(kP, kI, kD, kF);
+        flywheelRightMotor.setVelocityPIDFCoefficients(kP, kI, kD, kF);
 
         stopper.setPosition(STOPPER_CLOSED);
 
-        telemetry.addLine("PIDF Shooter Ready");
+        telemetry.addLine("Shooter Ready");
         telemetry.update();
 
         waitForStart();
 
         while (opModeIsActive()) {
 
-            double drive = -gamepad1.left_stick_y;
-            double turn  = gamepad1.right_stick_x;
 
-            double leftPower  = drive + turn;
-            double rightPower = drive - turn;
+            double drive = -gamepad1.left_stick_y;
+            double turn  =  gamepad1.right_stick_x;
+
+            double leftPower  = Range.clip(drive + turn, -1, 1);
+            double rightPower = Range.clip(drive - turn, -1, 1);
 
             frontLeft.setPower(leftPower);
             backLeft.setPower(leftPower);
             frontRight.setPower(rightPower);
             backRight.setPower(rightPower);
+
 
             if (gamepad1.right_trigger > 0.1) {
                 intake.setPower(1);
@@ -100,39 +102,43 @@ public class RangersOfficialTeleop extends LinearOpMode {
                 intake.setPower(0);
             }
 
+
             boolean shootPressed = gamepad1.a;
             boolean shootCommand = shootPressed && !lastShootButton;
             lastShootButton = shootPressed;
 
-            double targetTicksPerSecond =
-                    TARGET_RPM * TICKS_PER_REV / 60.0;
+            double targetTicksPerSecond = TARGET_RPM * TICKS_PER_REV / 60.0;
 
             switch (shooterState) {
 
                 case IDLE:
-                    flywheel.setVelocity(0);
+                    flywheelLeftMotor.setVelocity(0);
+                    flywheelRightMotor.setVelocity(0);
                     stopper.setPosition(STOPPER_CLOSED);
 
                     if (shootCommand) {
-                        shooterState = ShooterState.SPINUP;
+                        shooterState = ShooterState.SPIN_UP;
                         shooterTimer.reset();
                     }
                     break;
 
-                case SPINUP:
-                    flywheel.setVelocity(targetTicksPerSecond);
+                case SPIN_UP:
+                    flywheelLeftMotor.setVelocity(targetTicksPerSecond);
+                    flywheelRightMotor.setVelocity(targetTicksPerSecond);
 
-                    double currentRPM =
-                            flywheel.getVelocity() * 60 / TICKS_PER_REV;
+                    double rpmL = flywheelLeftMotor.getVelocity() * 60 / TICKS_PER_REV;
+                    double rpmR = flywheelRightMotor.getVelocity() * 60 / TICKS_PER_REV;
 
-                    if (currentRPM >= TARGET_RPM * 0.95 || shooterTimer.seconds() > 1.2) {
+                    if ((rpmL >= TARGET_RPM * 0.95 && rpmR >= TARGET_RPM * 0.95)
+                            || shooterTimer.seconds() > 1.2) {
                         shooterState = ShooterState.FEED;
                         shooterTimer.reset();
                     }
                     break;
 
                 case FEED:
-                    flywheel.setVelocity(targetTicksPerSecond);
+                    flywheelLeftMotor.setVelocity(targetTicksPerSecond);
+                    flywheelRightMotor.setVelocity(targetTicksPerSecond);
                     stopper.setPosition(STOPPER_OPEN);
 
                     if (shooterTimer.seconds() >= FEED_TIME) {
@@ -142,7 +148,6 @@ public class RangersOfficialTeleop extends LinearOpMode {
                     break;
 
                 case RESET:
-                    flywheel.setVelocity(targetTicksPerSecond);
                     stopper.setPosition(STOPPER_CLOSED);
 
                     if (shooterTimer.seconds() >= RESET_TIME) {
@@ -153,11 +158,12 @@ public class RangersOfficialTeleop extends LinearOpMode {
 
             telemetry.addData("Shooter State", shooterState);
             telemetry.addData("Target RPM", TARGET_RPM);
-            telemetry.addData("Current RPM",
-                    flywheel.getVelocity() * 60 / TICKS_PER_REV);
-            telemetry.addData("kP", kP);
-            telemetry.addData("kF", kF);
+            telemetry.addData("Left RPM",
+                    flywheelLeftMotor.getVelocity() * 60 / TICKS_PER_REV);
+            telemetry.addData("Right RPM",
+                    flywheelRightMotor.getVelocity() * 60 / TICKS_PER_REV);
             telemetry.update();
         }
     }
 }
+
