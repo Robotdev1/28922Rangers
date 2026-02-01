@@ -4,14 +4,22 @@
  * It is extraordinarily rare that you will ever need to edit this file.
  */
 
+ext {
+    ftcSdkVersion = '10.1.0'
+}
+
 buildscript {
     repositories {
-        mavenCentral()
         google()
+        mavenCentral()
+        maven {
+            url = "https://mymaven.bylazan.com/releases"
+        }
     }
     dependencies {
         // Note for FTC Teams: Do not modify this yourself.
-        classpath 'com.android.tools.build:gradle:8.7.0'
+        classpath 'com.android.tools.build:gradle:8.7.3'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.8.0'
     }
 }
 
@@ -21,6 +29,9 @@ allprojects {
     repositories {
         mavenCentral()
         google()
+        maven {
+            url = "https://mymaven.bylazan.com/releases"
+        }
     }
 }
 
